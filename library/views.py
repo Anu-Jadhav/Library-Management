@@ -275,27 +275,26 @@ def get_user_from_token(access_token):
         return None
 
 
+
 def user_login(request):
     if request.method == 'POST':
         email = request.POST.get('username') or request.POST.get('email')
         password = request.POST.get('password')
-        api_base = get_api_base_url(request)
-        try:
-            response = requests.post(f"{api_base}/login/", data={'email': email, 'password': password}, timeout=10)
-        except requests.RequestException:
-            messages.error(request, "Unable to connect to authentication service.")
-            return render(request, 'login.html')
 
-        if response.status_code == 200:
-            data = response.json()
-            request.session['access_token'] = data['Token']['access']
-            request.session['refresh_token'] = data['Token']['refresh']
-            user = MyUser.objects.filter(email=email).first()
-            if user and user.is_librarian:
+        user = authenticate(request, email=email, password=password)
+
+        if user is not None:
+            token = get_tokens_for_user(user)
+
+            request.session['access_token'] = token['access']
+            request.session['refresh_token'] = token['refresh']
+
+            if user.is_librarian:
                 return redirect('librarian_dashboard')
+
             return redirect('user_dashboard')
-        else:
-            messages.error(request, "Invalid email or password.")
+
+        messages.error(request, "Invalid email or password.")
 
     return render(request, 'login.html')
 
