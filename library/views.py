@@ -299,49 +299,46 @@ def user_login(request):
     return render(request, 'login.html')
 
 
+
 def user_dashboard(request):
     access_token = request.session.get('access_token')
     user = get_user_from_token(access_token)
+
     if not user:
         request.session.pop('access_token', None)
         return redirect('login')
 
-    headers = {'Authorization': f'Bearer {access_token}'}
-    api_base = get_api_base_url(request)
-    try:
-        response = requests.get(f"{api_base}/books/", headers=headers, timeout=10)
-    except requests.RequestException:
-        messages.error(request, "Unable to fetch books. Please try again.")
-        return redirect('login')
+    books = Book.objects.filter(is_available=True)
 
-    if response.status_code == 200:
-        books = response.json()
+    book_data = defaultdict(lambda: {"copies": [], "img": None})
 
-        # Group books by title and author
-        book_data = defaultdict(lambda: {"copies": [], "img": None})
-        for book in books:
-            key = (book['title'], book['author'])
-            book_data[key]["copies"].append({
-                'id': book['id'],
-                'status': "Available" if book['is_available'] else "Checked Out"
-            })
-            # Use the first image for the book
-            if not book_data[key]["img"]:
-                book_data[key]["img"] = book['img']
+    for book in books:
+        key = (book.title, book.author)
 
-        # Prepare the book list with aggregated data
-        book_list_with_copies = [
-            {
-                'title': title,
-                'author': author,
-                'img': data["img"],
-                'count': len(data["copies"]),
-                'copies': data["copies"]
-            }
-            for (title, author), data in book_data.items()
-        ]
+        book_data[key]["copies"].append({
+            'id': book.id,
+            'status': "Available" if book.is_available else "Checked Out"
+        })
 
-        return render(request, 'user_dashboard.html', {'books': book_list_with_copies, 'user': user})
+        if not book_data[key]["img"]:
+            book_data[key]["img"] = book.img.url if book.img else None
+
+    book_list_with_copies = [
+        {
+            'title': title,
+            'author': author,
+            'img': data["img"],
+            'count': len(data["copies"]),
+            'copies': data["copies"]
+        }
+        for (title, author), data in book_data.items()
+    ]
+
+    return render(request, 'user_dashboard.html', {
+        'books': book_list_with_copies,
+        'user': user
+    })
+
 
     elif response.status_code == 401:
         messages.error(request, "Unauthorized access. Please log in.")
@@ -357,41 +354,43 @@ def user_dashboard(request):
         return redirect('login')
 
 
+
 def librarian_dashboard(request):
     access_token = request.session.get('access_token')
     user = get_user_from_token(access_token)
+
     if not user:
         request.session.pop('access_token', None)
         return redirect('login')
 
-    headers = {'Authorization': f'Bearer {access_token}'}
-    api_base = get_api_base_url(request)
-    try:
-        response = requests.get(f"{api_base}/books/", headers=headers, timeout=10)
-    except requests.RequestException:
-        messages.error(request, "Unable to fetch books. Please try again.")
-        return redirect('login')
-    
-    if response.status_code == 200:
-        books = response.json()
+    books = Book.objects.all()
 
-        book_counts = Counter((book['title'], book['author']) for book in books)
-        present_counts = Counter((book['title'], book['author']) for book in books if book['is_available'])
+    book_counts = Counter(
+        (book.title, book.author) for book in books
+    )
 
-        book_list_with_counts = []
-        for (title, author), count in book_counts.items():
-            present = present_counts.get((title, author), 0) 
-            book_list_with_counts.append({
-                'title': title,
-                'author': author,
-                'count': count,
-                'present': present
-            })
+    present_counts = Counter(
+        (book.title, book.author)
+        for book in books
+        if book.is_available
+    )
 
-        return render(request, 'books.html', {
-            'books': book_list_with_counts,
-            'user': user
+    book_list_with_counts = []
+
+    for (title, author), count in book_counts.items():
+        present = present_counts.get((title, author), 0)
+
+        book_list_with_counts.append({
+            'title': title,
+            'author': author,
+            'count': count,
+            'present': present
         })
+
+    return render(request, 'books.html', {
+        'books': book_list_with_counts,
+        'user': user
+    })
 
     elif response.status_code == 401:
         messages.error(request, "Unauthorized access. Please log in.")
