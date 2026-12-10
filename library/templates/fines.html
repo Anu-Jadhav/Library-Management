@@ -1,0 +1,145 @@
+{% extends 'librarian_dashboard.html' %}
+{% load static %}
+
+{% block title %}Overdue Fines & UPI Payment{% endblock %}
+
+{% block content %}
+<div class="col-md-9">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <div>
+            <h3 class="mb-0">Overdue Fines</h3>
+            <small class="text-muted">Fine rate: ₹{{ fine_per_day }} per day after the due date (increases daily until returned)</small>
+        </div>
+        <div class="alert alert-{% if total_unpaid_fine > 0 %}danger{% else %}success{% endif %} mb-0 py-2 px-3">
+            <strong>Total Unpaid Fine: ₹{{ total_unpaid_fine }}</strong>
+        </div>
+    </div>
+
+    {% if messages %}
+        {% for message in messages %}
+            <div class="alert alert-info">{{ message }}</div>
+        {% endfor %}
+    {% endif %}
+
+    <div class="table-responsive">
+        <table class="table table-bordered table-hover bg-white">
+            <thead class="thead-dark">
+                <tr>
+                    <th>#</th>
+                    {% if user.is_librarian %}
+                    <th>Student</th>
+                    {% endif %}
+                    <th>Book</th>
+                    <th>Due Date</th>
+                    <th>Returned</th>
+                    <th>Overdue Days</th>
+                    <th>Fine (₹)</th>
+                    <th>Payment Status</th>
+                    <th>Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for f in fines %}
+                <tr>
+                    <td>{{ forloop.counter }}</td>
+                    {% if user.is_librarian %}
+                    <td>{{ f.email }}</td>
+                    {% endif %}
+                    <td>{{ f.book_title }}</td>
+                    <td>{{ f.end_date }}</td>
+                    <td>{{ f.returned_date|default:"Not returned" }}</td>
+                    <td>{{ f.overdue_days }}</td>
+                    <td>
+                        {% if f.fine_amount > 0 %}
+                            <strong class="text-danger">₹{{ f.fine_amount }}</strong>
+                        {% else %}
+                            ₹0
+                        {% endif %}
+                    </td>
+                    <td>
+                        {% if f.fine_amount == 0 %}
+                            <span class="badge badge-success">On Time (₹0)</span>
+                        {% elif f.fine_paid %}
+                            <span class="badge badge-success">Paid</span>
+                        {% elif f.upi_transaction_id %}
+                            <span class="badge badge-warning">Verification Pending</span>
+                            <br><small class="text-muted">UTR: {{ f.upi_transaction_id }}</small>
+                        {% else %}
+                            <span class="badge badge-danger">Unpaid</span>
+                        {% endif %}
+                    </td>
+                    <td>
+                        {% if f.fine_amount > 0 and not f.fine_paid %}
+                            {% if user.is_librarian %}
+                                <form method="POST" action="{% url 'mark_fine_paid' f.id %}">
+                                    {% csrf_token %}
+                                    <button type="submit" class="btn btn-sm btn-success">
+                                        Verify &amp; Mark Paid
+                                    </button>
+                                </form>
+                            {% else %}
+                                <button type="button" class="btn btn-sm btn-primary" data-toggle="modal" data-target="#upiModal-{{ f.id }}">
+                                    Pay via UPI / QR
+                                </button>
+                            {% endif %}
+                        {% else %}
+                            <span class="text-muted">-</span>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="{% if user.is_librarian %}9{% else %}8{% endif %}" class="text-center text-muted">
+                        No active or overdue book fines found.
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
+
+{% block modals %}
+{% if not user.is_librarian %}
+    {% for f in fines %}
+        {% if f.fine_amount > 0 and not f.fine_paid %}
+        <div class="modal fade" id="upiModal-{{ f.id }}" tabindex="-1" role="dialog" aria-labelledby="upiModalLabel-{{ f.id }}" aria-hidden="true">
+            <div class="modal-dialog modal-dialog-centered" role="document">
+                <div class="modal-content text-dark">
+                    <div class="modal-header">
+                        <h5 class="modal-title" id="upiModalLabel-{{ f.id }}">Pay Library Fine — ₹{{ f.fine_amount }}</h5>
+                        <button type="button" class="close" data-dismiss="modal" aria-label="Close">
+                            <span aria-hidden="true">&times;</span>
+                        </button>
+                    </div>
+                    <div class="modal-body text-center">
+                        <p class="mb-1"><strong>Book:</strong> {{ f.book_title }} ({{ f.overdue_days }} days overdue)</p>
+                        <p class="mb-2"><strong>Pay to UPI ID:</strong> <code>{{ upi_id }}</code> ({{ upi_name }})</p>
+                        {% if custom_qr_image %}
+                            <img src="{% static custom_qr_image %}" alt="UPI QR Code" class="img-fluid border p-2 mb-2 bg-white" style="max-width: 240px;">
+                        {% else %}
+                            <img src="{{ f.qr_data_uri }}" alt="UPI QR Code for ₹{{ f.fine_amount }}" class="img-fluid border p-2 mb-2 bg-white" style="max-width: 240px;">
+                        {% endif %}
+                        <div class="mb-3">
+                            <a href="{{ f.upi_uri }}" class="btn btn-outline-primary btn-sm">Open UPI App (GPay / PhonePe / Paytm)</a>
+                        </div>
+                        <hr>
+                        <form method="POST" action="{% url 'submit_upi_payment' f.id %}" class="text-left">
+                            {% csrf_token %}
+                            <div class="form-group">
+                                <label for="utr-{{ f.id }}"><strong>Step 2: Enter UPI Transaction / UTR ID after paying</strong></label>
+                                <input type="text" class="form-control" id="utr-{{ f.id }}" name="upi_transaction_id"
+                                       placeholder="e.g. 432198765432" value="{{ f.upi_transaction_id }}" minlength="6" required>
+                            </div>
+                            <button type="submit" class="btn btn-success btn-block">Submit Payment Reference</button>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        </div>
+        {% endif %}
+    {% endfor %}
+{% endif %}
+{% endblock %}
+

@@ -1,72 +1,101 @@
-{% extends 'Librarian_dashboard.html' %}
+{% extends 'librarian_dashboard.html' %}
 
-{% block title %}Borrow History{% endblock %}
+{% block title %}Pending Requests — LibraryHub{% endblock %}
 
 {% block content %}
 <div class="col-md-9">
-    {% if user.is_librarian %}
-        <h3>Pending Borrow Requests</h3>
-        <table class="table table-warning">
-            <thead>
-                <tr class="table-primary">
-                    <th>#</th>
-                    <th>User Name</th>
-                    <th>Book Title</th>
-                    <th>Author</th>
-                    <th>Borrow Date</th>
-                    <th>Return Date</th>
-                    <th>Status</th>
-                    <th>Action</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for h in pending_history %}
-                <tr>
-                    <th scope="row">{{ forloop.counter }}</th>
-                    <td>{{ h.email }}</td>
-                    <td>{{ h.book_title }}</td>
-                    <td>{{ h.book_author }}</td>
-                    <td>{{ h.start_date }}</td>
-                    <td>{{ h.end_date }}</td>
-                    <td>{{ h.status }}</td>
-                    <td>
-                        <form method="POST" action="{% url 'update_status' h.id %}">
-                            {% csrf_token %}
-                            <button type="submit" name="action" value="Approved" class="btn btn-success">Approve</button>
-                            <button type="submit" name="action" value="Denied" class="btn btn-danger">Deny</button>
-                        </form>
-                    </td>
-                </tr>
-                {% endfor %}
-            </tbody>
-        </table>
-        <a href="{% url 'download' %}" class="btn btn-primary">Download CSV</a>
-    {% else %}
-    <h3>Pending Borrow Requests</h3>
-    <table class="table table-warning">
-        <thead>
-            <tr class="table-primary">
-                <th>#</th>
-                <th>Book Title</th>
-                <th>Author</th>
-                <th>Borrow Date</th>
-                <th>Return Date</th>
-                <th>Status</th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for h in pending_history %}
-            <tr>
-                <th scope="row">{{ forloop.counter }}</th>
-                <td>{{ h.book_title }}</td>
-                <td>{{ h.book_author }}</td>
-                <td>{{ h.start_date }}</td>
-                <td>{{ h.end_date }}</td>
-                <td>{{ h.status }}</td>
-            {% endfor %}
-        </tbody>
-    </table>
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <div>
+            <h3 class="font-weight-bold mb-0">Pending Borrow Requests</h3>
+            <small class="text-muted">
+                {% if user.is_librarian %}Approve or deny student borrow requests{% else %}Your requests awaiting librarian approval{% endif %}
+            </small>
+        </div>
+        {% if user.is_librarian %}
+        <a href="{% url 'download' %}" class="btn btn-primary btn-sm">
+            <i class="bi bi-download mr-1"></i>Download CSV
+        </a>
+        {% endif %}
+    </div>
 
-   {% endif %}
+    {% if messages %}
+        {% for message in messages %}
+            <div class="alert alert-info">{{ message }}</div>
+        {% endfor %}
+    {% endif %}
+
+    {% if user.is_librarian %}
+        <div class="table-responsive">
+            <table class="table table-hover bg-white">
+                <thead class="thead-dark">
+                    <tr>
+                        <th>#</th>
+                        <th>Student</th>
+                        <th>Book Title</th>
+                        <th>Author</th>
+                        <th>Borrow Date</th>
+                        <th>Due Date</th>
+                        <th>Status</th>
+                        <th>Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for h in pending_history %}
+                    <tr>
+                        <td>{{ forloop.counter }}</td>
+                        <td>{{ h.email }}</td>
+                        <td class="font-weight-bold">{{ h.book_title }}</td>
+                        <td>{{ h.book_author }}</td>
+                        <td>{{ h.start_date }}</td>
+                        <td>{{ h.end_date }}</td>
+                        <td><span class="badge badge-warning">{{ h.status }}</span></td>
+                        <td>
+                            <form method="POST" action="{% url 'update_status' h.id %}" class="d-flex">
+                                {% csrf_token %}
+                                <button type="submit" name="action" value="Approved" class="btn btn-success btn-sm mr-1">Approve</button>
+                                <button type="submit" name="action" value="Denied" class="btn btn-danger btn-sm">Deny</button>
+                            </form>
+                        </td>
+                    </tr>
+                    {% empty %}
+                    <tr>
+                        <td colspan="8" class="text-center text-muted py-4">No pending borrow requests.</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% else %}
+        <div class="table-responsive">
+            <table class="table table-hover bg-white">
+                <thead class="thead-dark">
+                    <tr>
+                        <th>#</th>
+                        <th>Book Title</th>
+                        <th>Author</th>
+                        <th>Borrow Date</th>
+                        <th>Due Date</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for h in pending_history %}
+                    <tr>
+                        <td>{{ forloop.counter }}</td>
+                        <td class="font-weight-bold">{{ h.book_title }}</td>
+                        <td>{{ h.book_author }}</td>
+                        <td>{{ h.start_date }}</td>
+                        <td>{{ h.end_date }}</td>
+                        <td><span class="badge badge-warning">{{ h.status }}</span></td>
+                    </tr>
+                    {% empty %}
+                    <tr>
+                        <td colspan="6" class="text-center text-muted py-4">You have no pending borrow requests.</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% endif %}
 </div>
 {% endblock %}

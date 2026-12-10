@@ -1,76 +1,121 @@
 {% extends 'librarian_dashboard.html' %}
- {% block title%} Issued Books {% endblock %}
+
+{% block title %}Issued Books — LibraryHub{% endblock %}
+
 {% block content %}
 <div class="col-md-9">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <div>
+            <h3 class="font-weight-bold mb-0">{% if user.is_librarian %}Issued Books{% else %}My Borrowed Books{% endif %}</h3>
+            <small class="text-muted">Active approved borrows and overdue fines (₹10/day)</small>
+        </div>
+        <a href="{% url 'download' %}" class="btn btn-primary btn-sm">
+            <i class="bi bi-download mr-1"></i>Download CSV
+        </a>
+    </div>
+
+    {% if messages %}
+        {% for message in messages %}
+            <div class="alert alert-info">{{ message }}</div>
+        {% endfor %}
+    {% endif %}
+
     {% if user.is_librarian %}
-<h3>Approved Borrow Requests</h3>
-        <table class="table table-success">
-            <thead>
-                <tr class="table-primary">
-                    <th>#</th>
-                    <th> User Name</th>
-                    <th>Book Title</th>
-                    <th>Author</th>
-                    <th>Borrow Date</th>
-                    <th>Return Date</th>
-                    <th>Status</th>
-                    <th>Action</th> <!-- Added Action column -->
-                </tr>
-            </thead>
-            <tbody>
-                {% for h in approved_history %}
-                <tr>
-                    <th scope="row">{{ forloop.counter }}</th>
-                    <td>{{ h.email }}</td>
-                    <td>{{ h.book_title }}</td>
-                    <td>{{ h.book_author }}</td>
-                    <td>{{ h.start_date }}</td>
-                    <td>{{ h.end_date }}</td>
-                    <td>{{ h.status }}</td>
-                    <td>
-                        <!-- Return button, only visible if status is APPROVED -->
-                        {% if h.status == 'Approved' %}
-                            <form action="{% url 'update_status' h.id %}" method="post">
-                                {% csrf_token %}
-                                <button type="submit" name="action" value="Returned" class="btn btn-success">Returned</button>
-                            </form>
-                        {% endif %}
-                        <a href="{% url 'download' h.email %}" class="btn btn-primary">Download CSV</a>
-                    </td>
-                </tr>
-                {% endfor %}
-            </tbody>
-        </table>
-        
-        <a href="{% url 'download' %}" class="btn btn-primary">Download CSV</a>
-   
+        <div class="table-responsive">
+            <table class="table table-hover bg-white">
+                <thead class="thead-dark">
+                    <tr>
+                        <th>#</th>
+                        <th>Student</th>
+                        <th>Book Title</th>
+                        <th>Author</th>
+                        <th>Borrow Date</th>
+                        <th>Due Date</th>
+                        <th>Overdue Days</th>
+                        <th>Fine (₹)</th>
+                        <th>Status</th>
+                        <th>Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for h in approved_history %}
+                    <tr>
+                        <td>{{ forloop.counter }}</td>
+                        <td>{{ h.email }}</td>
+                        <td class="font-weight-bold">{{ h.book_title }}</td>
+                        <td>{{ h.book_author }}</td>
+                        <td>{{ h.start_date }}</td>
+                        <td>{{ h.end_date }}</td>
+                        <td>{{ h.overdue_days }}</td>
+                        <td>
+                            {% if h.fine_amount > 0 %}
+                                <span class="badge badge-danger">₹{{ h.fine_amount }}</span>
+                            {% else %}
+                                ₹0
+                            {% endif %}
+                        </td>
+                        <td><span class="badge badge-success">{{ h.status }}</span></td>
+                        <td>
+                            <div class="d-flex flex-wrap">
+                                {% if h.status == 'Approved' %}
+                                    <form action="{% url 'update_status' h.id %}" method="post" class="mr-1 mb-1">
+                                        {% csrf_token %}
+                                        <button type="submit" name="action" value="Returned" class="btn btn-success btn-sm">Returned</button>
+                                    </form>
+                                {% endif %}
+                                <a href="{% url 'download' h.email %}" class="btn btn-outline-primary btn-sm mb-1">CSV</a>
+                            </div>
+                        </td>
+                    </tr>
+                    {% empty %}
+                    <tr>
+                        <td colspan="10" class="text-center text-muted py-4">No issued books at the moment.</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
     {% else %}
-    <h3>Approved Borrow Requests</h3>
-    <table class="table table-success">
-        <thead>
-            <tr class="table-primary">
-                <th>#</th>
-                <th>Book Title</th>
-                <th>Author</th>
-                <th>Borrow Date</th>
-                <th>Return Date</th>
-                <th>Status</th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for h in approved_history %}
-            <tr>
-                <th scope="row">{{ forloop.counter }}</th>
-                <td>{{ h.book_title }}</td>
-                <td>{{ h.book_author }}</td>
-                <td>{{ h.start_date }}</td>
-                <td>{{ h.end_date }}</td>
-                <td>{{ h.status }}</td>
-            </tr>
-            {% endfor %}
-        </tbody>
-    </table>
-        <a href="{% url 'download' %}" class="btn btn-primary">Download CSV</a>
+        <div class="table-responsive">
+            <table class="table table-hover bg-white">
+                <thead class="thead-dark">
+                    <tr>
+                        <th>#</th>
+                        <th>Book Title</th>
+                        <th>Author</th>
+                        <th>Borrow Date</th>
+                        <th>Due Date</th>
+                        <th>Overdue Days</th>
+                        <th>Fine (₹)</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for h in approved_history %}
+                    <tr>
+                        <td>{{ forloop.counter }}</td>
+                        <td class="font-weight-bold">{{ h.book_title }}</td>
+                        <td>{{ h.book_author }}</td>
+                        <td>{{ h.start_date }}</td>
+                        <td>{{ h.end_date }}</td>
+                        <td>{{ h.overdue_days }}</td>
+                        <td>
+                            {% if h.fine_amount > 0 %}
+                                <a href="{% url 'fines' %}" class="badge badge-danger">₹{{ h.fine_amount }} (Pay)</a>
+                            {% else %}
+                                ₹0
+                            {% endif %}
+                        </td>
+                        <td><span class="badge badge-success">{{ h.status }}</span></td>
+                    </tr>
+                    {% empty %}
+                    <tr>
+                        <td colspan="8" class="text-center text-muted py-4">You have no borrowed books right now.</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
     {% endif %}
 </div>
 {% endblock %}

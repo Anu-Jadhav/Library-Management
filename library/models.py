@@ -1,3 +1,5 @@
+from datetime import date
+from django.conf import settings
 from django.db import models
 from django.contrib.auth.models import BaseUserManager, AbstractBaseUser
 
@@ -59,8 +61,8 @@ class MyUser(AbstractBaseUser):
     @property
     def is_staff(self):
         "Is the user a member of staff?"
-        # Simplest possible answer: All admins are staff
-        return self.is_admin,self.is_librarian
+        # Simplest possible answer: All admins and librarians are staff
+        return self.is_admin or self.is_librarian
   
 import uuid
 
@@ -94,9 +96,25 @@ class BorrowRequest(models.Model):
     start_date = models.DateField()
     end_date = models.DateField()
     status = models.CharField(max_length=50, choices=STATUS_CHOICES, default=PENDING)
+    returned_date = models.DateField(blank=True, null=True)
+    fine_paid = models.BooleanField(default=False)
+    upi_transaction_id = models.CharField(max_length=100, blank=True)
+    fine_paid_at = models.DateTimeField(blank=True, null=True)
 
     class Meta:
         unique_together = ('book', 'start_date', 'end_date')
+
+    @property
+    def overdue_days(self):
+        if self.status not in (self.APPROVED, self.RETURNED):
+            return 0
+        end_ref = self.returned_date if (self.status == self.RETURNED and self.returned_date) else date.today()
+        return max(0, (end_ref - self.end_date).days)
+
+    @property
+    def fine_amount(self):
+        rate = getattr(settings, 'FINE_PER_DAY', 10)
+        return self.overdue_days * rate
 
     def __str__(self):
         return f"{self.user.email} - {self.book.title} ({self.status})"

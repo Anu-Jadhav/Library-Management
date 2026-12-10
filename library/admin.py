@@ -37,9 +37,9 @@ class BookAdmin(admin.ModelAdmin):
 
 @admin.register(BorrowRequest)
 class BorrowRequestAdmin(admin.ModelAdmin):
-    list_display = ('user', 'book', 'start_date', 'end_date', 'status')
-    list_filter = ('status', 'start_date', 'end_date')
-    search_fields = ('user__email', 'book__title')
+    list_display = ('user', 'book', 'start_date', 'end_date', 'returned_date', 'status', 'overdue_days', 'fine_amount', 'fine_paid', 'upi_transaction_id')
+    list_filter = ('status', 'fine_paid', 'start_date', 'end_date')
+    search_fields = ('user__email', 'book__title', 'upi_transaction_id')
 @admin.register(profile)
 class profileAdmin(admin.ModelAdmin):
     list_display=['user','college_name', 'class_name', 'address', 'phone_number']

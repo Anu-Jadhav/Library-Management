@@ -1,31 +1,30 @@
 {% extends 'librarian_dashboard.html' %}
- {% block title%} Issued Books {% endblock %}
+
+{% block title %}Edit Profile — LibraryHub{% endblock %}
+
 {% block content %}
 <div class="col-md-9">
-    <h1>Edit Profile</h1>
-    
-    <div class="card mt-4">
-        <div class="card-header">
-            <h5>Update Your Profile Information</h5>
-        </div>
-        {% if messages %}
-        <div class="alert alert-info">
-            {% for message in messages %}
-            <p>{{ message }}</p>
+    <h3 class="font-weight-bold mb-1">Edit Profile</h3>
+    <p class="text-muted small mb-4">Update your account and college information</p>
+
+    {% if messages %}
+        {% for message in messages %}
+            <div class="alert alert-info">{{ message }}</div>
         {% endfor %}
-        </div>
-        {% endif %}
-        <div class="card-body">
+    {% endif %}
+
+    <div class="card">
+        <div class="card-body p-4">
             <form method="POST">
                 {% csrf_token %}
-                
                 <div class="mb-3">
-                  
-                    {{user_form}}
-                    {{profile_form}}
-
+                    {{ user_form.as_p }}
+                    {{ profile_form.as_p }}
                 </div>
-                <button type="submit" class="btn btn-primary">Save Changes</button>
+                <button type="submit" class="btn btn-primary">
+                    <i class="bi bi-check-lg mr-1"></i>Save Changes
+                </button>
+                <a href="{% url 'profile' %}" class="btn btn-outline-secondary ml-2">Cancel</a>
             </form>
         </div>
     </div>

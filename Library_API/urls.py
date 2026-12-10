@@ -29,4 +29,7 @@ urlpatterns = [
     path('download/', download_borrow_history, name='download'),
     path('librarian-dashboard/', librarian_dashboard, name='librarian_dashboard'),
     path('borrow-request/<int:book_id>/', create_borrow_request, name='borrow-request'),
+    path('fines/', fines_view, name='fines'),
+    path('fines/<int:pk>/submit-upi/', submit_upi_payment, name='submit_upi_payment'),
+    path('fines/<int:pk>/mark-paid/', mark_fine_paid, name='mark_fine_paid'),
 ]+ static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

@@ -1,3 +1,4 @@
+from datetime import date
 from rest_framework import serializers
 from .models import *
 from django.utils.encoding import smart_str,force_bytes
@@ -22,6 +23,7 @@ class MyUserserializrs(serializers.ModelSerializer):
         return attrs
     
     def create(self, validated_data):
+        validated_data.pop('password2', None)
         return MyUser.objects.create_user(**validated_data)
     
 class MyUserLoginserializrs(serializers.ModelSerializer):
@@ -29,6 +31,9 @@ class MyUserLoginserializrs(serializers.ModelSerializer):
     class Meta:
         model=MyUser
         fields=["email","password"]
+        extra_kwargs = {
+            'password': {'write_only': True}
+        }
 
 class ProfileSerializer(serializers.ModelSerializer):
     class Meta:
@@ -78,18 +83,25 @@ class BorrowRequestSerializer(serializers.ModelSerializer):
     
     def validate(self, data):
         user = self.context['request'].user
-        print(user)
         if user.is_librarian:
-            print(user.is_library_user)
             raise serializers.ValidationError("Librarians cannot create borrow requests.")
         book = data['book']
         if not book.is_available:
             raise serializers.ValidationError("This book is not available for borrowing.")
+        if data['start_date'] > data['end_date']:
+            raise serializers.ValidationError("End date must be on or after start date.")
         
-        # Check for overlapping borrow requests
+        # Check for overlapping or duplicate borrow requests
+        if BorrowRequest.objects.filter(
+            book=book,
+            start_date=data['start_date'],
+            end_date=data['end_date']
+        ).exists():
+            raise serializers.ValidationError("A borrow request for this book and date range already exists.")
+
         if BorrowRequest.objects.filter(
             book=book, 
-            status='approved', 
+            status=BorrowRequest.APPROVED, 
             start_date__lte=data['end_date'],
             end_date__gte=data['start_date']
         ).exists():
@@ -103,23 +115,24 @@ class BorrowRequestStatusUpdateSerializer(serializers.ModelSerializer):
         model = BorrowRequest
         fields = ['status']
     def validate_status(self, value):
-        if value not in [BorrowRequest.APPROVED, BorrowRequest.DENIED ,BorrowRequest.RETURNED]:
-            raise serializers.ValidationError("Status must be 'Approved' or 'Denied'.")
+        if value not in [BorrowRequest.APPROVED, BorrowRequest.DENIED, BorrowRequest.RETURNED]:
+            raise serializers.ValidationError("Status must be 'Approved', 'Denied', or 'Returned'.")
         return value
 
     def update(self, instance, validated_data):
         status = validated_data.get('status', instance.status)
 
-        if status == BorrowRequest.APPROVED:
+        if status == BorrowRequest.APPROVED and instance.status != BorrowRequest.APPROVED:
             book = instance.book
             if not book.is_available:
                 raise serializers.ValidationError("This book is already borrowed and unavailable.")
             book.is_available = False
             book.save()
-        elif status == BorrowRequest.RETURNED:
+        elif status == BorrowRequest.RETURNED and instance.status == BorrowRequest.APPROVED:
             book = instance.book
             book.is_available = True
-            book.save() 
+            book.save()
+            instance.returned_date = date.today()
         elif status == BorrowRequest.DENIED:
             pass
         instance.status = status
@@ -131,8 +144,14 @@ class BorrowHistorySerializer(serializers.ModelSerializer):
     book_title = serializers.CharField(source='book.title', read_only=True)
     book_author = serializers.CharField(source='book.author', read_only=True)
     email = serializers.CharField(source='user.email', read_only=True)
+    overdue_days = serializers.IntegerField(read_only=True)
+    fine_amount = serializers.IntegerField(read_only=True)
 
     class Meta:
         model = BorrowRequest
-        fields = ['id', 'email','book_title', 'book_author', 'start_date', 'end_date', 'status']
+        fields = [
+            'id', 'email', 'book_title', 'book_author',
+            'start_date', 'end_date', 'returned_date', 'status',
+            'overdue_days', 'fine_amount', 'fine_paid', 'upi_transaction_id', 'fine_paid_at',
+        ]
     

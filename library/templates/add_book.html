@@ -1,27 +1,35 @@
-{% extends 'Librarian_dashboard.html' %}
+{% extends 'librarian_dashboard.html' %}
 
-{% block title %}Add New Book{% endblock %}
+{% block title %}Add New Book — LibraryHub{% endblock %}
 
 {% block content %}
-    <div class="col-md-9">
-        <h1>Add a New Book</h1>
-        
-        <div class="card">
-            <div class="card-body">
-                <form action="{% url 'AddBook' %}" method="post">
-                    {% csrf_token %}
-                    <div class="form-group">
-                        <label for="book_title">Book Title</label>
-                        {{ form.title }} <!-- Adjust form field name based on the form -->
-                    </div>
-                    
-                    <div class="form-group">
-                        <label for="author">Author</label>
-                        {{ form.author }} <!-- Adjust form field name based on the form -->
-                    </div>
-                   <button type="submit" class="btn btn-primary btn-block">Add Book</button>
-                </form>
-            </div>
+<div class="col-md-9">
+    <h3 class="font-weight-bold mb-1">Add a New Book</h3>
+    <p class="text-muted small mb-4">Add a new book copy to the library inventory</p>
+
+    {% if messages %}
+        {% for message in messages %}
+            <div class="alert alert-info">{{ message }}</div>
+        {% endfor %}
+    {% endif %}
+
+    <div class="card">
+        <div class="card-body p-4">
+            <form action="{% url 'AddBook' %}" method="post">
+                {% csrf_token %}
+                <div class="form-group">
+                    <label for="book_title" class="font-weight-bold small">Book Title</label>
+                    {{ form.title }}
+                </div>
+                <div class="form-group">
+                    <label for="author" class="font-weight-bold small">Author</label>
+                    {{ form.author }}
+                </div>
+                <button type="submit" class="btn btn-primary btn-block mt-4">
+                    <i class="bi bi-plus-circle mr-1"></i>Add Book
+                </button>
+            </form>
         </div>
     </div>
+</div>
 {% endblock %}

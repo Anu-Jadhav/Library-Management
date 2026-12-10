@@ -27,38 +27,39 @@ class RegisterApiView(APIView):
 from django.db.models import Count
 
 class LoginApiView(APIView):
-    def post(self,request,format=None):
-        serializer=MyUserLoginserializrs(data=request.data)
+    def post(self, request, format=None):
+        serializer = MyUserLoginserializrs(data=request.data)
         if serializer.is_valid(raise_exception=True):
-            email=serializer.data.get("email")
-            password=serializer.data.get("password")
-            user=authenticate(email=email,password=password)
+            email = serializer.validated_data.get("email")
+            password = serializer.validated_data.get("password")
+            user = authenticate(email=email, password=password)
             if user is not None:
                 if user.is_librarian:
                     books = Book.objects.all()
-                    print(books)
                 else:
                     books = Book.objects.filter(is_available=True)
                 serialized_books = allbookShow(books, many=True)
-                token=get_tokens_for_user(user)
-                return Response({"Token":token,"book_list":serialized_books.data},status=status.HTTP_200_OK)
+                token = get_tokens_for_user(user)
+                return Response({"Token": token, "book_list": serialized_books.data}, status=status.HTTP_200_OK)
             else:
-                return Response({'errors':{'None field Errors',['Email and password Not found']}},status=status.HTTP_404_NOT_FOUND)
+                return Response(
+                    {'errors': {'non_field_errors': ['Email and password not found.']}},
+                    status=status.HTTP_404_NOT_FOUND
+                )
 
 from rest_framework_simplejwt.authentication import JWTAuthentication
+from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 
 
 class BooksAPIView(APIView):
     permission_classes = [IsAuthenticated]
     def get(self, request):
-        jwt_auth = JWTAuthentication()
-        user, _ = jwt_auth.authenticate(request)
-
+        user = request.user
         if user.is_librarian:
             books = Book.objects.all()
         else:
             books = Book.objects.filter(is_available=True)
-        serializer=allbookShow(books, many = True)
+        serializer = allbookShow(books, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
        
 class BookCreateAPIView(APIView):
@@ -75,21 +76,17 @@ class BookCreateAPIView(APIView):
 class ProfileApiView(APIView):
     permission_classes = [IsAuthenticated]
     def get(self, request, format=None):
-        jwt_auth = JWTAuthentication()
-        user_auth_tuple = jwt_auth.authenticate(request)
-        user=user_auth_tuple[0]
-        profiles=MyUser.objects.get(email=user)
-        serializer = ProfileSerializer(profiles)
+        serializer = ProfileSerializer(request.user)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
 
 class PasschangeApi(APIView):
     permission_classes=[IsAuthenticated]
-    def post(self, request,format=None):
-        serializer=ChangePasswordSerializers(data=request.data,context={'user':request.user})
+    def post(self, request, format=None):
+        serializer = ChangePasswordSerializers(data=request.data, context={'user': request.user})
         if serializer.is_valid(raise_exception=True):
-            return Response({"msg":"Password change successfull"},status=status.HTTP_200_OK)
-        return Response({'errors':{'None field Errors',['password Not found']}},status=status.HTTP_404_NOT_FOUND)
+            return Response({"msg": "Password change successful"}, status=status.HTTP_200_OK)
+        return Response({'errors': {'non_field_errors': ['Password not found']}}, status=status.HTTP_404_NOT_FOUND)
 
 class BorrowRequestCreateAPIView(APIView):
     permission_classes=[IsAuthenticated]
@@ -113,7 +110,6 @@ class BorrowRequestCreateAPIView(APIView):
 class BorrowRequestApprovalAPIView(APIView):
     permission_classes = [IsAuthenticated]
     def patch(self, request, pk):
-        print(pk)
         if not request.user.is_librarian:
             return Response({"error": "You are not authorized to approve or deny borrow requests."},status=status.HTTP_403_FORBIDDEN,)
         try:
@@ -126,19 +122,8 @@ class BorrowRequestApprovalAPIView(APIView):
 
         serializer = BorrowRequestStatusUpdateSerializer(borrow_request, data=request.data, partial=True)
         if serializer.is_valid():
-            updated_borrow_request = serializer.save()
-
-            if updated_borrow_request.status == BorrowRequest.APPROVED:
-                book = borrow_request.book
-                if not book.is_available:
-                    return Response({"error": f"The book '{book.title}' is already unavailable."},status=status.HTTP_400_BAD_REQUEST,)
-                book.is_available = False
-                book.save()
-            elif updated_borrow_request.status == BorrowRequest.RETURNED:
-                book = borrow_request.book
-                book.is_available = True
-                book.save()
-            return Response({"message": "Borrow request updated successfully.", "data": serializer.data},status=status.HTTP_200_OK,)
+            serializer.save()
+            return Response({"message": "Borrow request updated successfully.", "data": serializer.data}, status=status.HTTP_200_OK)
         
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
@@ -162,26 +147,33 @@ class DownloadBorrowHistoryCSV(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, user_email=None):
-        if not user_email:
-            user = request.user
-        else:
-            user = MyUser.objects.get(email=user_email)
         if request.user.is_librarian:
-            borrow_requests = BorrowRequest.objects.filter(user=user)
+            if user_email:
+                try:
+                    user = MyUser.objects.get(email=user_email)
+                except MyUser.DoesNotExist:
+                    return Response({"error": f"User with email {user_email} not found."}, status=status.HTTP_404_NOT_FOUND)
+                borrow_requests = BorrowRequest.objects.filter(user=user)
+                filename = f"borrow_history_{user.email}.csv"
+            else:
+                borrow_requests = BorrowRequest.objects.all()
+                filename = "borrow_history_all.csv"
         else:
-            borrow_requests = BorrowRequest.objects.filter(user=request.user)
-        if not borrow_requests.exists():
-            response = HttpResponse(content_type='text/csv')
-            response['Content-Disposition'] = f'attachment; filename="borrow_history_{user.email}.csv"'
-            writer = csv.writer(response)
-            writer.writerow(['User Name', 'Book Title', 'Book Author', 'Start Date', 'End Date', 'Status'])
-            writer.writerow(['No Data', '-', '-', '-', '-', '-'])
-            return response
+            user = request.user
+            borrow_requests = BorrowRequest.objects.filter(user=user)
+            filename = f"borrow_history_{user.email}.csv"
 
         response = HttpResponse(content_type='text/csv')
-        response['Content-Disposition'] = f'attachment; filename="borrow_history_{user.email}.csv"'
+        response['Content-Disposition'] = f'attachment; filename="{filename}"'
         writer = csv.writer(response)
-        writer.writerow(['User Name', 'Book Title', 'Book Author', 'Start Date', 'End Date', 'Status'])
+        writer.writerow([
+            'User Name', 'Book Title', 'Book Author', 'Start Date', 'End Date',
+            'Returned Date', 'Status', 'Overdue Days', 'Fine (INR)', 'Fine Paid', 'UPI Reference'
+        ])
+
+        if not borrow_requests.exists():
+            writer.writerow(['No Data', '-', '-', '-', '-', '-', '-', '0', '0', '-', '-'])
+            return response
 
         for borrow_request in borrow_requests:
             writer.writerow([
@@ -190,13 +182,73 @@ class DownloadBorrowHistoryCSV(APIView):
                 borrow_request.book.author,
                 borrow_request.start_date,
                 borrow_request.end_date,
-                borrow_request.status
+                borrow_request.returned_date or '-',
+                borrow_request.status,
+                borrow_request.overdue_days,
+                borrow_request.fine_amount,
+                'Yes' if borrow_request.fine_paid else 'No',
+                borrow_request.upi_transaction_id or '-',
             ])
 
         return response
 
+
+from django.conf import settings as django_settings
+from django.utils import timezone
+from urllib.parse import quote
+import base64
+import io
+import qrcode
+
+
+class FinePaymentAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        try:
+            borrow_request = BorrowRequest.objects.get(id=pk)
+        except BorrowRequest.DoesNotExist:
+            return Response({"error": "Borrow request not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        if not request.user.is_librarian and borrow_request.user != request.user:
+            return Response({"error": "You are not authorized to pay this fine."}, status=status.HTTP_403_FORBIDDEN)
+
+        if borrow_request.fine_amount <= 0:
+            return Response({"error": "No fine is due for this borrow request."}, status=status.HTTP_400_BAD_REQUEST)
+
+        if borrow_request.fine_paid:
+            return Response({"error": "Fine is already marked as paid."}, status=status.HTTP_400_BAD_REQUEST)
+
+        utr = (request.data.get('upi_transaction_id') or '').strip()
+        if not utr or len(utr) < 6:
+            return Response({"error": "Please enter a valid UPI Transaction / UTR ID (at least 6 characters)."}, status=status.HTTP_400_BAD_REQUEST)
+
+        borrow_request.upi_transaction_id = utr
+        borrow_request.save()
+        return Response({
+            "message": "UPI transaction reference submitted. Awaiting librarian verification.",
+            "upi_transaction_id": borrow_request.upi_transaction_id,
+        }, status=status.HTTP_200_OK)
+
+    def patch(self, request, pk):
+        if not request.user.is_librarian:
+            return Response({"error": "Only librarians can verify and mark fines as paid."}, status=status.HTTP_403_FORBIDDEN)
+
+        try:
+            borrow_request = BorrowRequest.objects.get(id=pk)
+        except BorrowRequest.DoesNotExist:
+            return Response({"error": "Borrow request not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        if borrow_request.fine_amount <= 0:
+            return Response({"error": "No fine is due for this borrow request."}, status=status.HTTP_400_BAD_REQUEST)
+
+        borrow_request.fine_paid = True
+        borrow_request.fine_paid_at = timezone.now()
+        borrow_request.save()
+        return Response({"message": "Fine marked as paid."}, status=status.HTTP_200_OK)
+
     
-# Acctual program of Project
+# Actual program of Project
 import requests
 from django.shortcuts import render, redirect
 from django.contrib import messages
@@ -204,45 +256,64 @@ from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.contrib.auth.decorators import login_required
 import json
-from django.contrib import messages
 from .forms import *
-from collections import Counter
-API_BASE_URL = "https://library-management-heu7.onrender.com"
+from collections import Counter, defaultdict
+
+
+def get_api_base_url(request):
+    return f"{request.scheme}://{request.get_host()}/api"
+
+
+def get_user_from_token(access_token):
+    if not access_token:
+        return None
+    try:
+        jwt_auth = JWTAuthentication()
+        validated_token = jwt_auth.get_validated_token(access_token)
+        return jwt_auth.get_user(validated_token)
+    except (InvalidToken, TokenError, MyUser.DoesNotExist, Exception):
+        return None
+
 
 def user_login(request):
     if request.method == 'POST':
-        email = request.POST.get('username')
+        email = request.POST.get('username') or request.POST.get('email')
         password = request.POST.get('password')
-        user=MyUser.objects.get(email=email)
-        response = requests.post(f"{API_BASE_URL}/login/", data={'email': email, 'password': password})
+        api_base = get_api_base_url(request)
+        try:
+            response = requests.post(f"{api_base}/login/", data={'email': email, 'password': password}, timeout=10)
+        except requests.RequestException:
+            messages.error(request, "Unable to connect to authentication service.")
+            return render(request, 'login.html')
+
         if response.status_code == 200:
             data = response.json()
             request.session['access_token'] = data['Token']['access']
             request.session['refresh_token'] = data['Token']['refresh']
-            
-            if user.is_librarian:
+            user = MyUser.objects.filter(email=email).first()
+            if user and user.is_librarian:
                 return redirect('librarian_dashboard')
-            else:
-                return redirect('user_dashboard')
+            return redirect('user_dashboard')
         else:
             messages.error(request, "Invalid email or password.")
 
     return render(request, 'login.html')
 
 
-from collections import defaultdict
-
 def user_dashboard(request):
     access_token = request.session.get('access_token')
-
-    if not access_token:
+    user = get_user_from_token(access_token)
+    if not user:
+        request.session.pop('access_token', None)
         return redirect('login')
 
     headers = {'Authorization': f'Bearer {access_token}'}
-    response = requests.get(f"{API_BASE_URL}/books/", headers=headers)
-    jwt_auth = JWTAuthentication()
-    validated_token = jwt_auth.get_validated_token(access_token)
-    user = jwt_auth.get_user(validated_token)
+    api_base = get_api_base_url(request)
+    try:
+        response = requests.get(f"{api_base}/books/", headers=headers, timeout=10)
+    except requests.RequestException:
+        messages.error(request, "Unable to fetch books. Please try again.")
+        return redirect('login')
 
     if response.status_code == 200:
         books = response.json()
@@ -287,24 +358,25 @@ def user_dashboard(request):
         return redirect('login')
 
 
-
-
 def librarian_dashboard(request):
     access_token = request.session.get('access_token')
-   
-    if not access_token:
-        return redirect('login') 
+    user = get_user_from_token(access_token)
+    if not user:
+        request.session.pop('access_token', None)
+        return redirect('login')
+
     headers = {'Authorization': f'Bearer {access_token}'}
-    response = requests.get(f"{API_BASE_URL}/books/", headers=headers)
-    jwt_auth = JWTAuthentication()
-    validated_token = jwt_auth.get_validated_token(access_token)
-    user = jwt_auth.get_user(validated_token)
+    api_base = get_api_base_url(request)
+    try:
+        response = requests.get(f"{api_base}/books/", headers=headers, timeout=10)
+    except requests.RequestException:
+        messages.error(request, "Unable to fetch books. Please try again.")
+        return redirect('login')
     
     if response.status_code == 200:
         books = response.json()
 
         book_counts = Counter((book['title'], book['author']) for book in books)
-
         present_counts = Counter((book['title'], book['author']) for book in books if book['is_available'])
 
         book_list_with_counts = []
@@ -338,10 +410,19 @@ def librarian_dashboard(request):
 
 def avilabelBooks(request):
     access_token = request.session.get('access_token')
-    if not access_token:
+    user = get_user_from_token(access_token)
+    if not user:
+        request.session.pop('access_token', None)
         return redirect('login')
+
     headers = {'Authorization': f'Bearer {access_token}'}
-    response = requests.get(f"{API_BASE_URL}/books/", headers=headers) 
+    api_base = get_api_base_url(request)
+    try:
+        response = requests.get(f"{api_base}/books/", headers=headers, timeout=10)
+    except requests.RequestException:
+        messages.error(request, "Unable to fetch books. Please try again.")
+        return redirect('login')
+
     if response.status_code == 200:
         books = response.json()
         available_books = [book for book in books if book['is_available']]
@@ -349,30 +430,62 @@ def avilabelBooks(request):
         return render(request, 'avilabelBooks.html', {
             'books': available_books,
             'unavailable_books': unavailable_books,
+            'user': user,
         })
-
+    messages.error(request, "Unable to fetch books. Please log in again.")
+    return redirect('login')
 
 
 def create_borrow_request(request, book_id):
+    if request.method != 'POST':
+        return JsonResponse({"error": "Invalid request method."}, status=405)
+
     access_token = request.session.get('access_token')
-    if not access_token:
-         return redirect('login')
-    body_data = json.loads(request.body)
+    if not access_token or not get_user_from_token(access_token):
+        return JsonResponse({"error": "Authentication required. Please log in."}, status=401)
+
+    try:
+        body_data = json.loads(request.body)
+    except (json.JSONDecodeError, TypeError):
+        return JsonResponse({"error": "Invalid JSON payload."}, status=400)
+
     start_date = body_data.get('start_date')
     end_date = body_data.get('end_date')
     if not start_date or not end_date:
         return JsonResponse({"error": "Start date and end date are required."}, status=400)
+
     headers = {'Authorization': f'Bearer {access_token}'}
     payload = {
-            "book": book_id,
-            "start_date": start_date,
-            "end_date": end_date,
-        }
-    response = requests.post(f"{API_BASE_URL}/requestbook/", headers=headers, json=payload)
-    print(response)
+        "book": book_id,
+        "start_date": start_date,
+        "end_date": end_date,
+    }
+    api_base = get_api_base_url(request)
+    try:
+        response = requests.post(f"{api_base}/requestbook/", headers=headers, json=payload, timeout=10)
+    except requests.RequestException:
+        return JsonResponse({"error": "Unable to reach booking service."}, status=503)
+
     if response.status_code == 201:
         return JsonResponse({"message": "Borrow request created successfully!"}, status=201)
-    return JsonResponse({"error": "Invalid request method."}, status=400)
+
+    try:
+        err_data = response.json()
+        if isinstance(err_data, dict):
+            if "error" in err_data:
+                err_msg = err_data["error"]
+            elif "non_field_errors" in err_data:
+                err_msg = " ".join(err_data["non_field_errors"])
+            else:
+                err_msg = "; ".join(f"{k}: {', '.join(v) if isinstance(v, list) else v}" for k, v in err_data.items())
+        elif isinstance(err_data, list):
+            err_msg = " ".join(str(x) for x in err_data)
+        else:
+            err_msg = str(err_data)
+    except ValueError:
+        err_msg = "Failed to create borrow request."
+    return JsonResponse({"error": err_msg}, status=response.status_code)
+
 
 def register_user(request):
     if request.method == 'POST':
@@ -385,22 +498,44 @@ def register_user(request):
             "name": name,
             "password": password,
             "password2": password2,
-            }
-        response = requests.post(f"{API_BASE_URL}/registre/",json=payload)
+        }
+        api_base = get_api_base_url(request)
+        try:
+            response = requests.post(f"{api_base}/registre/", json=payload, timeout=10)
+        except requests.RequestException:
+            messages.error(request, "Unable to connect to registration service.")
+            return render(request, "register.html")
+
         if response.status_code == 201:
             messages.success(request, "Account created successfully! You can now log in.")
             return redirect('login')
-    return render(request,"register.html")
+        else:
+            try:
+                errors = response.json()
+                if isinstance(errors, dict):
+                    for field, msgs in errors.items():
+                        msg_text = ", ".join(msgs) if isinstance(msgs, list) else str(msgs)
+                        messages.error(request, f"{field}: {msg_text}")
+                else:
+                    messages.error(request, str(errors))
+            except ValueError:
+                messages.error(request, "Registration failed. Please check your details.")
+    return render(request, "register.html")
+
 
 def edit_profile(request, id=None):
     access_token = request.session.get('access_token')
-    if not access_token:
+    user = get_user_from_token(access_token)
+    if not user:
+        request.session.pop('access_token', None)
         return redirect('login')
+
     if id is None:
-        jwt_auth = JWTAuthentication()
-        validated_token = jwt_auth.get_validated_token(access_token)
-        user = jwt_auth.get_user(validated_token)
         id = user.id
+    elif id != user.id and not user.is_librarian:
+        messages.error(request, "You are not authorized to edit another user's profile.")
+        return redirect('profile')
+
     usp = get_object_or_404(MyUser, id=id)
     user_profile = profile.objects.filter(user=usp).first()
 
@@ -410,10 +545,9 @@ def edit_profile(request, id=None):
 
         if user_form.is_valid() and profile_form.is_valid():
             user_form.save()
-            if not user_profile:
-                user_profile = profile(user=usp)
-            profile_form = ModelForm(request.POST, instance=user_profile)
-            profile_form.save()
+            prof = profile_form.save(commit=False)
+            prof.user = usp
+            prof.save()
 
             messages.success(request, "Your profile has been updated!")
             return redirect('profile')
@@ -426,116 +560,136 @@ def edit_profile(request, id=None):
     context = {
         'user_form': user_form,
         'profile_form': profile_form,
+        'user': user,
     }
     return render(request, 'edit_profile.html', context)
 
 
 def listofbook(request, name):
     access_token = request.session.get('access_token')
-    if not access_token:
-        return redirect('login') 
+    user = get_user_from_token(access_token)
+    if not user:
+        request.session.pop('access_token', None)
+        return redirect('login')
 
     headers = {'Authorization': f'Bearer {access_token}'}
+    api_base = get_api_base_url(request)
     
     try:
-        response = requests.get(f"{API_BASE_URL}/books/", headers=headers)
+        response = requests.get(f"{api_base}/books/", headers=headers, timeout=10)
         
         if response.status_code == 200:
             books = response.json()
-            
-            matched_books = [book for book in books if book.get('title').lower() == name.lower()]
+            matched_books = [book for book in books if (book.get('title') or '').lower() == name.lower()]
 
             if matched_books:
-                return render(request, 'booklist.html', {'books': matched_books})
+                return render(request, 'booklist.html', {'books': matched_books, 'user': user})
             else:
-                return render(request, 'booklist.html', {'error': "No books found matching the title."})
-        
+                return render(request, 'booklist.html', {'error': "No books found matching the title.", 'user': user})
         else:
-            return render(request, 'booklist.html', {'error': "Failed to retrieve books. Please try again later."})
+            return render(request, 'booklist.html', {'error': "Failed to retrieve books. Please try again later.", 'user': user})
     
     except requests.exceptions.RequestException as e:
-        return render(request, 'booklist.html', {'error': f"An error occurred: {str(e)}"})
-
+        return render(request, 'booklist.html', {'error': f"An error occurred: {str(e)}", 'user': user})
 
 
 def AddBook(request):
     access_token = request.session.get('access_token')
-    if not access_token:
+    user = get_user_from_token(access_token)
+    if not user:
+        request.session.pop('access_token', None)
         return redirect('login')
+
     if request.method == "POST":
         form = AddBookForm(request.POST)
         if form.is_valid():
             headers = {'Authorization': f'Bearer {access_token}'}
-            data = form.cleaned_data 
-            response = requests.post(f"{API_BASE_URL}/AddBook/", headers=headers, json=data)
-            if response.status_code == 201:
-                messages.success(request, "Book added successfully!")
-                return redirect('librarian_dashboard')
-            else:
-                messages.error(request, f"Failed to add book: {response.text}")
-
+            data = form.cleaned_data
+            api_base = get_api_base_url(request)
+            try:
+                response = requests.post(f"{api_base}/AddBook/", headers=headers, json=data, timeout=10)
+                if response.status_code == 201:
+                    messages.success(request, "Book added successfully!")
+                    return redirect('librarian_dashboard')
+                else:
+                    messages.error(request, f"Failed to add book: {response.text}")
+            except requests.RequestException:
+                messages.error(request, "Unable to reach book creation service.")
     else:
         form = AddBookForm()
 
-    return render(request, 'add_book.html', {'form': form})
+    return render(request, 'add_book.html', {'form': form, 'user': user})
 
 
 def borrow_history_user(request):
     access_token = request.session.get('access_token')
-    
-    if not access_token:
+    user = get_user_from_token(access_token)
+    if not user:
+        request.session.pop('access_token', None)
         return redirect('login')
     
     headers = {'Authorization': f'Bearer {access_token}'}
-    response = requests.get(f"{API_BASE_URL}/History/", headers=headers)
-    
-    jwt_auth = JWTAuthentication()
-    validated_token = jwt_auth.get_validated_token(access_token)
-    user = jwt_auth.get_user(validated_token)
+    api_base = get_api_base_url(request)
+    try:
+        response = requests.get(f"{api_base}/History/", headers=headers, timeout=10)
+    except requests.RequestException:
+        messages.error(request, "Unable to fetch borrow history.")
+        return render(request, 'borrow_history.html', {"pending_history": [], "user": user})
     
     if response.status_code == 200:
         history = response.json()
         pending_history = [h for h in history if h.get('status') == 'Pending']
-        return render(request, 'borrow_history.html', {"pending_history": pending_history,"user": user})
+        return render(request, 'borrow_history.html', {"pending_history": pending_history, "user": user})
     
-    return render(request, 'borrow_history.html', {"user": user})
+    return render(request, 'borrow_history.html', {"pending_history": [], "user": user})
+
 
 def IssuedBook(request):
     access_token = request.session.get('access_token')
-    
-    if not access_token:
+    user = get_user_from_token(access_token)
+    if not user:
+        request.session.pop('access_token', None)
         return redirect('login')
+
     headers = {'Authorization': f'Bearer {access_token}'}
-    response = requests.get(f"{API_BASE_URL}/History/", headers=headers)
-    
-    jwt_auth = JWTAuthentication()
-    validated_token = jwt_auth.get_validated_token(access_token)
-    user = jwt_auth.get_user(validated_token)
+    api_base = get_api_base_url(request)
+    try:
+        response = requests.get(f"{api_base}/History/", headers=headers, timeout=10)
+    except requests.RequestException:
+        messages.error(request, "Unable to fetch issued books.")
+        return render(request, 'IssuedBook.html', {"approved_history": [], "user": user})
     
     if response.status_code == 200:
         history = response.json()
         approved_history = [h for h in history if h.get('status') == 'Approved'] 
-        return render(request, 'IssuedBook.html',{"approved_history":approved_history,"user": user})
+        return render(request, 'IssuedBook.html', {"approved_history": approved_history, "user": user})
+
+    messages.error(request, "Unable to fetch issued books.")
+    return redirect('login')
+
 
 def profile_view(request):
     access_token = request.session.get('access_token')
-    
-    if not access_token:
+    user = get_user_from_token(access_token)
+    if not user:
+        request.session.pop('access_token', None)
         return redirect('login')
     
     headers = {'Authorization': f'Bearer {access_token}'}
-    response = requests.get(f"{API_BASE_URL}/profile/", headers=headers)
-    print(response)
-    if response.status_code==200:
-        profiles=response.json()
-        pro=profiles.get("email")
-        try:
-            val=profile.objects.get(user__email=pro)
-        except:
-            val=None
-        if val == None:
+    api_base = get_api_base_url(request)
+    try:
+        response = requests.get(f"{api_base}/profile/", headers=headers, timeout=10)
+    except requests.RequestException:
+        messages.error(request, "Unable to fetch profile. Please try again.")
+        return redirect('login')
+
+    if response.status_code == 200:
+        profiles = response.json()
+        pro = profiles.get("email")
+        val = profile.objects.filter(user__email=pro).first()
+        if val is None:
             return redirect('update')
-        return render(request, 'profile.html',{"user":profiles,"pro":val})
+        return render(request, 'profile.html', {"user": user, "profile_data": profiles, "pro": val})
     elif response.status_code == 401:
         messages.error(request, "Unauthorized access. Please log in.")
         return redirect('login')
@@ -548,57 +702,224 @@ def profile_view(request):
         messages.error(request, "Unable to fetch profile. Please try again.")
         return redirect('login')
 
+
 def download_borrow_history(request, user_email=None):
     access_token = request.session.get('access_token')
-    if not access_token:
+    user = get_user_from_token(access_token)
+    if not user:
+        request.session.pop('access_token', None)
         return redirect('login')
 
     headers = {'Authorization': f'Bearer {access_token}'}
-    if user_email == None:
-        response = requests.get(f"{API_BASE_URL}/download/", headers=headers)
-    else:
-        response = requests.get(f"{API_BASE_URL}/download/{user_email}", headers=headers)
+    api_base = get_api_base_url(request)
+    try:
+        if user_email is None:
+            response = requests.get(f"{api_base}/download/", headers=headers, timeout=10)
+        else:
+            response = requests.get(f"{api_base}/download/{user_email}/", headers=headers, timeout=10)
+    except requests.RequestException:
+        return render(request, "borrow_history.html", {'error': "Unable to download borrow history.", 'user': user})
     
     if response.status_code == 200:
         response_content = HttpResponse(
             response.content,
             content_type='text/csv'
         )
-        # Dynamic filename using user email or generic if not provided
         filename = f"borrow_history_{user_email}.csv" if user_email else "borrow_history.csv"
         response_content['Content-Disposition'] = f'attachment; filename="{filename}"'
         return response_content
 
-    return render(request, "borrow_history.html", {'error': "Unable to download borrow history."})
-
-
+    return render(request, "borrow_history.html", {'error': "Unable to download borrow history.", 'user': user})
 
 
 def request_approval(request, pk):
-    if request.method == 'POST':
-        action = request.POST.get('action')
-        print(action)
     access_token = request.session.get('access_token')
-    if not access_token:
+    user = get_user_from_token(access_token)
+    if not user:
+        request.session.pop('access_token', None)
         return redirect('login')
+
+    if request.method != 'POST':
+        return redirect('user_history')
+
+    action = request.POST.get('action')
+    if not action:
+        messages.error(request, "No action specified.")
+        return redirect('user_history')
+
     headers = {'Authorization': f'Bearer {access_token}'}
-    response = requests.patch(f"{API_BASE_URL}/approval/{pk}", headers=headers , data={'status':action})
-    print(response)
+    api_base = get_api_base_url(request)
+    try:
+        response = requests.patch(f"{api_base}/approval/{pk}", headers=headers, data={'status': action}, timeout=10)
+    except requests.RequestException:
+        messages.error(request, "Unable to update borrow request.")
+        return redirect('user_history')
+
     if response.status_code == 200:
-        messages.success(request, "Borrow request updated scuccessfully !")
+        messages.success(request, "Borrow request updated successfully!")
+        if action == BorrowRequest.DENIED:
+            return redirect('user_history')
         return redirect('IssuedBook')
-    return render(request, 'borrow_history.html')
+
+    messages.error(request, f"Failed to update borrow request: {response.text}")
+    return redirect('user_history')
 
 
 def search_books(request):
-    query = request.GET.get('q', '')  # Get the search query from the GET request
-    if query:
-        # Search for books by title or author (or other fields as needed)
-        books = Book.objects.filter(title__icontains=query) | Book.objects.filter(author__icontains=query)
+    access_token = request.session.get('access_token')
+    user = get_user_from_token(access_token)
+    if not user:
+        request.session.pop('access_token', None)
+        return redirect('login')
+
+    query = request.GET.get('q', '').strip()
+    if user.is_librarian:
+        books = Book.objects.all()
     else:
-        books = Book.objects.all()  # If no search query, show all books
-    
-    return render(request, 'librarian_dashboard.html', {'books': books, 'query': query})
+        books = Book.objects.filter(is_available=True)
+
+    if query:
+        books = books.filter(title__icontains=query) | books.filter(author__icontains=query)
+
+    return render(request, 'booklist.html', {'books': books, 'query': query, 'user': user})
+
+
+def generate_upi_qr(upi_id, upi_name, amount, note):
+    upi_uri = (
+        f"upi://pay?pa={quote(upi_id, safe='@')}&pn={quote(upi_name)}"
+        f"&am={float(amount):.2f}&cu=INR&tn={quote(note)}"
+    )
+    qr = qrcode.QRCode(
+        version=None,
+        error_correction=qrcode.constants.ERROR_CORRECT_M,
+        box_size=10,
+        border=4,
+    )
+    qr.add_data(upi_uri)
+    qr.make(fit=True)
+    img = qr.make_image(fill_color="black", back_color="white")
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    qr_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    return upi_uri, f"data:image/png;base64,{qr_b64}"
+
+
+def fines_view(request):
+    access_token = request.session.get('access_token')
+    user = get_user_from_token(access_token)
+    if not user:
+        request.session.pop('access_token', None)
+        return redirect('login')
+
+    headers = {'Authorization': f'Bearer {access_token}'}
+    api_base = get_api_base_url(request)
+    try:
+        response = requests.get(f"{api_base}/History/", headers=headers, timeout=10)
+    except requests.RequestException:
+        messages.error(request, "Unable to fetch fine details.")
+        return render(request, 'fines.html', {"fines": [], "total_unpaid_fine": 0, "user": user})
+
+    upi_id = getattr(django_settings, 'LIBRARY_UPI_ID', 'library@upi')
+    upi_name = getattr(django_settings, 'LIBRARY_UPI_NAME', 'Library Management')
+    fine_per_day = getattr(django_settings, 'FINE_PER_DAY', 10)
+    custom_qr_image = getattr(django_settings, 'LIBRARY_QR_IMAGE', '')
+
+    if response.status_code == 200:
+        history = response.json()
+        fines = []
+        total_unpaid_fine = 0
+        for h in history:
+            if h.get('fine_amount', 0) > 0 or h.get('status') == 'Approved':
+                item = dict(h)
+                if item.get('fine_amount', 0) > 0 and not item.get('fine_paid'):
+                    total_unpaid_fine += item['fine_amount']
+                    upi_uri, qr_data_uri = generate_upi_qr(
+                        upi_id,
+                        upi_name,
+                        item['fine_amount'],
+                        f"Library Fine #{item['id']}"
+                    )
+                    item['upi_uri'] = upi_uri
+                    item['qr_data_uri'] = qr_data_uri
+                fines.append(item)
+
+        return render(request, 'fines.html', {
+            "fines": fines,
+            "total_unpaid_fine": total_unpaid_fine,
+            "fine_per_day": fine_per_day,
+            "upi_id": upi_id,
+            "upi_name": upi_name,
+            "custom_qr_image": custom_qr_image,
+            "user": user,
+        })
+
+    messages.error(request, "Unable to load fines. Please log in again.")
+    return redirect('login')
+
+
+def submit_upi_payment(request, pk):
+    access_token = request.session.get('access_token')
+    user = get_user_from_token(access_token)
+    if not user:
+        request.session.pop('access_token', None)
+        return redirect('login')
+
+    if request.method != 'POST':
+        return redirect('fines')
+
+    utr = (request.POST.get('upi_transaction_id') or '').strip()
+    headers = {'Authorization': f'Bearer {access_token}'}
+    api_base = get_api_base_url(request)
+    try:
+        response = requests.post(
+            f"{api_base}/fines/{pk}/pay/",
+            headers=headers,
+            json={"upi_transaction_id": utr},
+            timeout=10,
+        )
+    except requests.RequestException:
+        messages.error(request, "Unable to reach payment service.")
+        return redirect('fines')
+
+    if response.status_code == 200:
+        messages.success(request, "UPI Transaction ID submitted! The librarian will verify and clear your fine.")
+    else:
+        try:
+            err = response.json().get("error", "Failed to submit UPI reference.")
+        except ValueError:
+            err = "Failed to submit UPI reference."
+        messages.error(request, err)
+    return redirect('fines')
+
+
+def mark_fine_paid(request, pk):
+    access_token = request.session.get('access_token')
+    user = get_user_from_token(access_token)
+    if not user:
+        request.session.pop('access_token', None)
+        return redirect('login')
+
+    if request.method != 'POST':
+        return redirect('fines')
+
+    headers = {'Authorization': f'Bearer {access_token}'}
+    api_base = get_api_base_url(request)
+    try:
+        response = requests.patch(f"{api_base}/fines/{pk}/pay/", headers=headers, timeout=10)
+    except requests.RequestException:
+        messages.error(request, "Unable to update fine status.")
+        return redirect('fines')
+
+    if response.status_code == 200:
+        messages.success(request, "Fine verified and marked as Paid!")
+    else:
+        try:
+            err = response.json().get("error", "Failed to mark fine as paid.")
+        except ValueError:
+            err = "Failed to mark fine as paid."
+        messages.error(request, err)
+    return redirect('fines')
+
 
 def custom_logout(request):
     request.session.flush()
